@@ -1,0 +1,460 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "87c5558f-0412-4a86-9092-7a48e8f89219",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "741e7a12-2d84-49e4-b474-3cc06d0ed67f",
+      "name": "Github Failure Webhook",
+      "webhookId": "87c5558f-0412-4a86-9092-7a48e8f89219",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fuXUeVo1N5I9onYT",
+          "name": "N8N_WEBHOOK_SECRET"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $json.body.repo }}/actions/runs/{{ $json.body.run_id }}/jobs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "78d8f805-82b6-4a5a-8cfe-b24372b7bdff",
+      "name": "Fetch Logs",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('Github Failure Webhook').first().json.body.repo }}/compare/{{ $('Github Failure Webhook').first().json.body.commit }}~1...{{ $('Github Failure Webhook').first().json.body.commit }} ",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "4141a931-550c-41ab-8376-3a962c1dd1c8",
+      "name": "Fetch Changed Files",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $('Github Failure Webhook').first().json.body;\nconst jobs = $('Fetch Logs').first().json.jobs || [];\n\nconst failedJob = jobs.find(j => j.conclusion === \"failure\") || jobs[0];\nconst failedSteps = failedJob?.steps?.filter(s => s.conclusion === \"failure\") || [];\n\nconst stepDetails = failedSteps.map(s => `\n  Step: ${s.name} \n  Status: ${s.conclusion} \n  Started: ${s.started_at}\n  Completed: ${s.completed_at}\n`).join('\\n');\n\nconst commitData = $('Fetch Changed Files').first().json;\nconst changedFiles = commitData.files || [];\n\nconst codeExtensions = ['.js', '.ts', '.py', '.jsx', '.tsx', '.json', '.yml', '.yaml', '.sh', '.go', '.rb', '.java'];\nconst relevantFiles = changedFiles.filter(f => \n  codeExtensions.some(ext => f.filename.endsWith(ext)) &&\n  f.status !== 'removed'\n);\n\nconst fileContent = $('Fetch File Content').first().json;\nconst actualCode = typeof fileContent === 'string'\n  ? fileContent\n  : (fileContent.data || fileContent.content || JSON.stringify(fileContent));\n\nlet filesSection = \"\";\n\nif(relevantFiles.length > 0) {\n  for(const file of relevantFiles) {\n    const ext = file.filename.split('.').pop();\n    const langMap = {\n       js: 'javascript', ts: 'typescript', py: 'python', json: 'json', yml: 'yaml', \n       yaml: 'yaml', sh: 'bash', java: 'java', go: 'go', rb: 'ruby' \n    };\n    const lang = langMap[ext] || ext;\n\n    filesSection += `File: ${file.filename}\\nStatus:${file.status}\\n\\`\\`\\`${lang}\\n${actualCode}\\n\\`\\`\\`\\n\\n`;\n  }\n}\nelse {\n  filesSection = \"No relevant code files detected in this commit.\";\n}\n\nconst prompt = `\nCI/CD Pipeline Failure Report:\n- Repository: ${payload.repo}\n- Branch: ${payload.branch}\n- Commit SHA: ${payload.commit}\n- Triggered By: ${payload.actor}\n- Run ID: ${payload.run_id}\n- Run URL: https://github.com/${payload.repo}/actions/runs/${payload.run_id}\n\nFailed Job: ${failedJob?.name || 'Unknown'} \n\nFailed Steps:\n${stepDetails || 'Unknown'}\n\nAll Steps Summary:\n${failedJob?.steps?.map(s => `- ${s.name}: ${s.conslusion}`).join('\\n') || 'None'}\n\nChanged files in this commit (${relevantFiles.length} files):\n--------------------------\n${filesSection}\n--------------------------\n\nIMPORTANT INSTRUCTIONS:\nThe file_path must be the REAL file that needs fixing from the list above\nThe fixed_code must PRESERVE all existing working code, only fix the bug\nDo NOT rewrite the entire file from scratch\nDo NOT use placeholder values\nReturn ONLY valid JSON in this format: \n{\n\"file_path\": \"actual/file/path.js\",\n\"fixed_code\": \"complete corrected code here\",\n\"explanation\": \"brief explanation of what was fixed\"\n}\n`;\n\nreturn { prompt };\n\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        864,
+        0
+      ],
+      "id": "82dc5f6b-601e-4fc1-8958-e566ec3c70e4",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Fetch Changed Files').first().json.files[0].raw_url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        656,
+        0
+      ],
+      "id": "d2508fc2-a5ad-494b-90ef-5149a06ba841",
+      "name": "Fetch File Content"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        208
+      ],
+      "id": "ca5475ec-a07a-40f1-9b15-ba6d3d1a784d",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "3ePm961o9pz7mqh8",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.text;\nif (!raw) throw new Error('Output is incorrectly formatted or missing.');\n\nconst cleaned = raw.replace(/```json|```/g, '').trim();\n\nlet parsed;\ntry {\n parsed = JSON.parse(cleaned);\n if (!parsed.fixed_code) throw new Error('Parsed JSON does not contain fixed_code');\n} catch (e) {\n throw new Error('AI did not return valid JSON: ' + raw);\n}\n\nconst payload = $('Github Failure Webhook').first().json.body;\n\nreturn {\n branch_name: parsed.branch_name,\n file_path: parsed.file_path,\n fixed_code: parsed.fixed_code,\n base64_content: Buffer.from(parsed.fixed_code).toString('base64'),\n pr_title: parsed.pr_title,\n pr_body: parsed.pr_body,\n repo: payload.repo,\n commit: payload.commit\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1472,
+        0
+      ],
+      "id": "09152b5f-26fd-4741-bfb4-8f12d70318cf",
+      "name": "Extract AI Response"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are an expert DevOps engineer and Node.js developer.\n\nTASK:\nAnalyze the provided CI/CD failure logs and the source code. Identify the bug and provide a complete fix.\n\nCONSTRAINTS:\n1. Return ONLY a raw, valid JSON object.\n2. NO markdown, NO code blocks (```json), NO conversational text, and NO thinking/reasoning tags.\n3. Start your response immediately with `{` and end it immediately with `}`.\n4. Properly escape all newlines (\\n) and double quotes (\\\") inside the JSON string values so JSON.parse() succeeds.\n5. You MUST include ALL 5 keys below: \"branch_name\", \"file_path\", \"fixed_code\", \"pr_title\", and \"pr_body\". Do NOT return an \"explanation\" key.\n6. The \"branch_name\" MUST be unique and specific to the fix (e.g., \"ai-fix/missing-express-init\"). DO NOT use \"main\" or \"master\".\n7. The \"fixed_code\" MUST be the entire file content with the fix applied.\n\nJSON SCHEMA:\n{\n  \"branch_name\": \"ai-fix/brief-description-of-fix\",\n  \"file_path\": \"the/actual/path/of/the/file/fixed.js\",\n  \"fixed_code\": \"entire updated file content\",\n  \"pr_title\": \"fix: brief title of the bug fix\",\n  \"pr_body\": \"## AI Auto-Fix\\n\\n**Root Cause Identified:**\\n[Brief description]\\n\\n**Changes Applied:**\\n[List of changes]\"\n}\n"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1104,
+        0
+      ],
+      "id": "caad1a9e-d1d4-4ab5-9b96-c9cc7f0c5752",
+      "name": "Gorq AI"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $json.repo }}/git/refs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"ref\": \"refs/heads/{{ $json.branch_name }}\",\n  \"sha\": \"{{ $json.commit }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1696,
+        0
+      ],
+      "id": "6a8da5ce-ced6-421d-8037-404fe0a40f07",
+      "name": "Create Branch",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('Extract AI Response').item.json.repo }}/contents/{{ $('Extract AI Response').item.json.file_path }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "b4889bff-c8f4-446f-8a5c-96ffb42d16da",
+      "name": "Get File SHA",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.github.com/repos/{{ $('Extract AI Response').item.json.repo }}/contents/{{ $('Extract AI Response').item.json.file_path }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "=  {{ $('Extract AI Response').item.json.pr_title }}"
+            },
+            {
+              "name": "content",
+              "value": "={{ $('Extract AI Response').item.json.base64_content }}"
+            },
+            {
+              "name": "sha",
+              "value": "={{ $json.sha }}"
+            },
+            {
+              "name": "branch",
+              "value": "={{ $('Extract AI Response').item.json.branch_name }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2144,
+        0
+      ],
+      "id": "df30a685-cd47-4343-9da0-0eefe519e5b9",
+      "name": "Push Fixed File",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.github.com/repos/{{ $('Extract AI Response').item.json.repo }}/pulls",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "title",
+              "value": "={{ $('Extract AI Response').item.json.pr_title }}"
+            },
+            {
+              "name": "body",
+              "value": "={{ $('Extract AI Response').item.json.pr_body }}"
+            },
+            {
+              "name": "head",
+              "value": "={{ $('Extract AI Response').item.json.branch_name }}"
+            },
+            {
+              "name": "base",
+              "value": "main"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2368,
+        0
+      ],
+      "id": "bd351936-0dab-485c-9f6c-206b0b3970a8",
+      "name": "Open Pull Request",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "K7Kq3cOyvqs9IUWB",
+          "name": "GITHUB PAT"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "yourMail@gmail.com",
+        "subject": "CI/CD Failure: Fixed and Pushed by AI",
+        "message": "=<div style=\"font-family: Arial, sans-serif; color: #222; max-width: 600px; line-height: 1.5;\">\n  <h2 style=\"color: #1a73e8; border-bottom: 2px solid #eee; padding-bottom: 8px;\">\n    CI/CD Failure: Fixed &amp; Pushed by AI\n  </h2>\n  <p>Hi Team,</p>\n  <p>A recent CI/CD pipeline failure was automatically analyzed, resolved, and pushed to a new branch by our AI DevOps Agent.</p>\n\n  <table style=\"width: 100%; border-collapse: collapse; margin: 16px 0; background: #f8f9fa;\">\n    <tr>\n      <td style=\"padding: 8px; border: 1px solid #ddd; font-weight: bold; width: 35%;\">Repository</td>\n      <td style=\"padding: 8px; border: 1px solid #ddd;\">{{ $('Github Failure Webhook').item.json.body.repo }}</td>\n    </tr>\n    <tr>\n      <td style=\"padding: 8px; border: 1px solid #ddd; font-weight: bold;\">Target File</td>\n      <td style=\"padding: 8px; border: 1px solid #ddd;\"><code>{{ $('Extract AI Response').item.json.file_path }}</code></td>\n    </tr>\n    <tr>\n      <td style=\"padding: 8px; border: 1px solid #ddd; font-weight: bold;\">Fix Branch</td>\n      <td style=\"padding: 8px; border: 1px solid #ddd;\"><code>{{ $('Extract AI Response').item.json.branch_name }}</code></td>\n    </tr>\n    <tr>\n      <td style=\"padding: 8px; border: 1px solid #ddd; font-weight: bold;\">Pull Request</td>\n      <td style=\"padding: 8px; border: 1px solid #ddd;\">{{ $('Extract AI Response').item.json.pr_title }}</td>\n    </tr>\n    <tr>\n      <td style=\"padding: 8px; border: 1px solid #ddd; font-weight: bold;\">Triggered By Commit</td>\n      <td style=\"padding: 8px; border: 1px solid #ddd;\"><code>{{ $('Extract AI Response').item.json.commit }}</code></td>\n    </tr>\n  </table>\n\n  <h3 style=\"margin-top: 20px; color: #333;\">Root Cause &amp; Changes Applied</h3>\n  <pre style=\"background: #f4f4f4; padding: 12px; border-radius: 4px; white-space: pre-wrap; font-family: Arial, sans-serif; border: 1px solid #e0e0e0;\">{{ $('Extract AI Response').item.json.pr_body }}</pre>\n\n  <p style=\"margin-top: 20px;\">Please review the Pull Request and merge the branch once the updated CI/CD checks pass.</p>\n  <p style=\"color: #666; font-size: 12px;\">Sent automatically by n8n AI CI/CD Automation Bot</p>\n</div>\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2592,
+        0
+      ],
+      "id": "4cab8b88-b095-4cf8-8558-f73ad9550a3f",
+      "name": "Send a message",
+      "webhookId": "1bc6c9e4-70f8-4259-b204-d2b209892450",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "31bj47FlcC0OLzcz",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Github Failure Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fetch Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Logs": {
+      "main": [
+        [
+          {
+            "node": "Fetch Changed Files",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Changed Files": {
+      "main": [
+        [
+          {
+            "node": "Fetch File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch File Content": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Gorq AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Gorq AI",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gorq AI": {
+      "main": [
+        [
+          {
+            "node": "Extract AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract AI Response": {
+      "main": [
+        [
+          {
+            "node": "Create Branch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Branch": {
+      "main": [
+        [
+          {
+            "node": "Get File SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get File SHA": {
+      "main": [
+        [
+          {
+            "node": "Push Fixed File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Push Fixed File": {
+      "main": [
+        [
+          {
+            "node": "Open Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "pinData": {},
+  "triggerCount": 1,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "active": true
+}
